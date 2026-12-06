@@ -9,7 +9,7 @@ import { logout } from '../services/authService';
 import { auth, db } from '../firebase/config';
 import { doc, setDoc, getDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import { updateUserProfile } from '../services/userService';
-import { deleteAccount } from '../services/accountService'; // <--- NEW IMPORT
+import { deleteAccount } from '../services/accountService';
 import ProfileHeader from '../components/profile/ProfileHeader';
 import ProfileTabs from '../components/profile/ProfileTabs';
 
@@ -50,7 +50,6 @@ export default function ProfileScreen() {
   const [isBlocking, setIsBlocking] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // NEW STATES FOR DELETE
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -246,7 +245,6 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView style={st.safe} edges={['top', 'bottom']}>
       <Animated.ScrollView style={[st.container, { opacity: fadeAnim }]} showsVerticalScrollIndicator={false}>
-        {!isOwnProfile && <TouchableOpacity style={st.backButton} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={24} color={Colors.text.primary} /></TouchableOpacity>}
         
         <ProfileHeader 
           avatar={profileData.avatar} 
@@ -444,7 +442,6 @@ export default function ProfileScreen() {
 const st = StyleSheet.create({
   safe: { flex: 1, backgroundColor: Colors.background },
   container: { flex: 1, backgroundColor: Colors.background },
-  backButton: { position: 'absolute', top: 50, left: 16, zIndex: 10, padding: 8, backgroundColor: 'rgba(0,0,0,0.5)', borderRadius: 20 },
   interestsRow: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 16, gap: 6, marginTop: sh * 0.01, marginBottom: sh * 0.003 },
   interestTag: { backgroundColor: Colors.primary + '12', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, borderWidth: 0.5, borderColor: Colors.primary + '30' },
   interestText: { color: Colors.primary, fontSize: 12, fontWeight: '500' },

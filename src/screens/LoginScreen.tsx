@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, TextInput, Aler
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { Colors } from '../theme/colors';
-import { loginWithEmail } from '../services/authService';
+import { loginWithEmail, resetPassword } from '../services/authService';
 
 export default function LoginScreen() {
   const navigation = useNavigation<any>();
@@ -23,7 +23,6 @@ export default function LoginScreen() {
       const user = await loginWithEmail(email.trim(), password);
       console.log('LOGIN SUCCESS:', user.uid);
 
-      // Try parent navigator first, fallback to direct navigation
       const parent = navigation.getParent();
       if (parent) {
         parent.reset({ index: 0, routes: [{ name: 'MainTabs' }] });
@@ -46,6 +45,23 @@ export default function LoginScreen() {
     }
   };
 
+  const handleForgotPassword = async () => {
+    if (!email.trim()) {
+      Alert.alert('Enter Email', 'Please type your email address in the email field above, then tap "Forgot password?" again.');
+      return;
+    }
+
+    setLoading(true);
+    const res = await resetPassword(email.trim());
+    setLoading(false);
+
+    if (res.ok) {
+      Alert.alert('Reset Link Sent 📧', `Check your inbox at ${email.trim()} for a link to reset your password.`);
+    } else {
+      Alert.alert('Error', res.error || 'Could not send reset email. Please check the email address.');
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <TouchableOpacity style={styles.backBtn} onPress={() => navigation.navigate('SignUp')}>
@@ -56,11 +72,25 @@ export default function LoginScreen() {
         <Text style={styles.title}>Welcome back</Text>
         <Text style={styles.subtitle}>Continue where you left off</Text>
 
-        <TextInput style={styles.input} placeholder="Email" placeholderTextColor={Colors.text.tertiary} keyboardType="email-address" autoCapitalize="none" value={email} onChangeText={setEmail} />
+        <TextInput 
+          style={styles.input} 
+          placeholder="Email" 
+          placeholderTextColor={Colors.text.tertiary} 
+          keyboardType="email-address" 
+          autoCapitalize="none" 
+          value={email} 
+          onChangeText={setEmail} 
+        />
 
-        {/* Password with eye toggle */}
         <View style={styles.passwordContainer}>
-          <TextInput style={styles.passwordInput} placeholder="Password" placeholderTextColor={Colors.text.tertiary} secureTextEntry={!showPassword} value={password} onChangeText={setPassword} />
+          <TextInput 
+            style={styles.passwordInput} 
+            placeholder="Password" 
+            placeholderTextColor={Colors.text.tertiary} 
+            secureTextEntry={!showPassword} 
+            value={password} 
+            onChangeText={setPassword} 
+          />
           <TouchableOpacity style={styles.eyeBtn} onPress={() => setShowPassword(!showPassword)}>
             <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color={Colors.text.tertiary} />
           </TouchableOpacity>
@@ -70,7 +100,7 @@ export default function LoginScreen() {
           {loading ? <ActivityIndicator color="#FFF" /> : <Text style={styles.buttonText}>Log In</Text>}
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.forgotBtn}>
+        <TouchableOpacity style={styles.forgotBtn} onPress={handleForgotPassword} disabled={loading}>
           <Text style={styles.forgotText}>Forgot password?</Text>
         </TouchableOpacity>
       </View>

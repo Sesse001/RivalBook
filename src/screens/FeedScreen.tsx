@@ -9,6 +9,7 @@ import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../theme/colors';
 import { getFeedPosts, createPost, toggleLike, addComment, deletePost } from '../services/postService';
+import { uploadPostImage } from '../services/storageService';
 import { auth } from '../firebase/config';
 
 const { width, height } = Dimensions.get('window');
@@ -132,12 +133,28 @@ export default function FeedScreen() {
 
   const handleCreatePost = async () => {
     if (!postText.trim() && !postImage) return;
+    
+    setFeedLoading(true); // Show loading state
     try {
+      let finalImageUrl = null;
+
+      // If there's a local image, upload it to Cloudinary first
+      if (postImage) {
+        finalImageUrl = await uploadPostImage(postImage);
+        if (!finalImageUrl) {
+          Alert.alert('Upload Error', 'Could not upload image. Please try again.');
+          setFeedLoading(false);
+          return;
+        }
+      }
+
+      // Save post to Firestore with the Cloudinary URL
       await createPost({
         content: postText,
-        imageUrl: postImage || undefined,
+        imageUrl: finalImageUrl || undefined,
         isAnonymous: postAnonymous,
       });
+      
       setShowCreate(false);
       setPostText('');
       setPostImage(null);
@@ -146,6 +163,8 @@ export default function FeedScreen() {
     } catch (e) {
       console.log('ERROR CREATING POST:', e);
       Alert.alert('Error', 'Could not create post. Please try again.');
+    } finally {
+      setFeedLoading(false);
     }
   };
 
@@ -232,7 +251,7 @@ export default function FeedScreen() {
             <Text style={[st.actionText, isLiked && { color: Colors.primary }]}>{item.likes}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={st.actionBtn} onPress={() => setExpandedComments(isExpanded ? null : item.id)}>
+          <TouchableOpacity style={st.actionBtn} onPress={() => navigation.navigate('Comments', { postId: item.id, postUser: item.user, postContent: item.content })}>
             <Ionicons name="chatbubble-outline" size={20} color={Colors.text.quaternary} />
             <Text style={st.actionText}>{item.comments}</Text>
           </TouchableOpacity>

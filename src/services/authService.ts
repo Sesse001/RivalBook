@@ -7,6 +7,7 @@ import {
   signOut,
   GoogleAuthProvider,
   signInWithCredential,
+  sendPasswordResetEmail,
 } from 'firebase/auth';
 
 // Email/Password Sign Up
@@ -41,4 +42,14 @@ export const onAuthChange = (callback: (user: User | null) => void) => {
 // Get current user
 export const getCurrentUser = (): User | null => {
   return auth.currentUser;
+};
+
+// Password Reset
+export const resetPassword = async (email: string) => {
+  try {
+    await sendPasswordResetEmail(auth, email);
+    return { ok: true };
+  } catch (error: any) {
+    return { ok: false, error: error.message };
+  }
 };
