@@ -10,6 +10,8 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { doc, getDoc } from 'firebase/firestore';
+import { db, auth } from '../firebase/config';
 import { Colors } from '../theme/colors';
 import ReactionPicker, { ReactionType } from '../components/chat/ReactionPicker';
 import MessageReactions from '../components/chat/MessageReactions';
@@ -18,9 +20,6 @@ import VoiceRecorder from '../components/chat/VoiceRecorder';
 import QuickReplyChips from '../components/QuickReplyChips';
 import { sendMessage, subscribeToMessages, getOrCreateChat } from '../services/chatService';
 import { analytics } from '../services/analyticsService';
-import { auth } from '../firebase/config';
-
-// ── TYPES ────────────────────────────────────────────
 
 interface Message {
   id: string; text?: string; type: 'text' | 'image' | 'voice';
@@ -33,8 +32,6 @@ interface RouteParams {
   chatId: string; name: string; avatar: string; online: boolean;
   prefillMessage?: string;
 }
-
-// ── ANIMATED MESSAGE ─────────────────────────────────
 
 const AnimatedMessage: React.FC<{ children: React.ReactNode; isNew?: boolean }> = ({ children, isNew }) => {
   const slideAnim = useRef(new Animated.Value(isNew ? 12 : 0)).current;
@@ -57,66 +54,6 @@ const AnimatedMessage: React.FC<{ children: React.ReactNode; isNew?: boolean }> 
     </Animated.View>
   );
 };
-
-// ── WARM EXIT DIALOG ─────────────────────────────────
-
-const ExitDialog: React.FC<{
-  visible: boolean; onClose: () => void; onKeepTalking: () => void;
-  onMeetSomeone: () => void; onGoHome: () => void; partnerName: string;
-}> = ({ visible, onClose, onKeepTalking, onMeetSomeone, onGoHome, partnerName }) => {
-  if (!visible) return null;
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={es.overlay} onPress={onClose}>
-        <View style={es.card}>
-          <Text style={es.emoji}>👋</Text>
-          <Text style={es.title}>Heading out?</Text>
-          <Text style={es.subtitle}>No pressure — {partnerName} will still be here when you come back.</Text>
-          <TouchableOpacity style={es.primaryButton} onPress={onKeepTalking}>
-            <Ionicons name="chatbubbles" size={20} color="#FFF" />
-            <Text style={es.primaryText}>Keep talking</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={es.secondaryButton} onPress={onMeetSomeone}>
-            <Ionicons name="people" size={18} color={Colors.primary} />
-            <Text style={es.secondaryText}>Meet someone else</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={es.tertiaryButton} onPress={onGoHome}>
-            <Text style={es.tertiaryText}>Go home</Text>
-          </TouchableOpacity>
-        </View>
-      </Pressable>
-    </Modal>
-  );
-};
-
-const es = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', justifyContent: 'center', alignItems: 'center', padding: 24 },
-  card: { backgroundColor: Colors.card, borderRadius: 24, padding: 28, width: '100%', maxWidth: 340, alignItems: 'center', borderWidth: 0.5, borderColor: Colors.border },
-  emoji: { fontSize: 48, marginBottom: 12 },
-  title: { color: Colors.text.primary, fontSize: 20, fontWeight: '700', marginBottom: 8 },
-  subtitle: { color: Colors.text.secondary, fontSize: 14, textAlign: 'center', lineHeight: 20, marginBottom: 24 },
-  primaryButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary, paddingVertical: 14, borderRadius: 16, width: '100%', gap: 8, marginBottom: 10, ...Colors.glow.subtle },
-  primaryText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
-  secondaryButton: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary + '15', paddingVertical: 12, borderRadius: 16, width: '100%', gap: 8, marginBottom: 10 },
-  secondaryText: { color: Colors.primary, fontSize: 15, fontWeight: '500' },
-  tertiaryButton: { paddingVertical: 10 },
-  tertiaryText: { color: Colors.text.tertiary, fontSize: 14 },
-});
-
-// ── POETIC TIMESTAMPS ────────────────────────────────
-
-const getPoeticTime = (timeStr: string): string => {
-  const hour = parseInt(timeStr.split(':')[0]);
-  if (isNaN(hour)) return timeStr;
-  if (hour >= 22 || hour < 5) return 'Late night 🌙';
-  if (hour >= 5 && hour < 8) return 'Early morning 🌅';
-  if (hour >= 8 && hour < 12) return 'Morning ☀️';
-  if (hour >= 12 && hour < 17) return 'Afternoon 🌤️';
-  if (hour >= 17 && hour < 22) return 'Evening 🌅';
-  return timeStr;
-};
-
-// ── PRESENCE INDICATOR ───────────────────────────────
 
 const PresenceIndicator: React.FC<{ bothHere: boolean }> = ({ bothHere }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -150,10 +87,19 @@ const pr = StyleSheet.create({
   text: { color: Colors.online, fontSize: 11, fontWeight: '500' },
 });
 
-// ── MAIN COMPONENT ────────────────────────────────────
+const getPoeticTime = (timeStr: string): string => {
+  const hour = parseInt(timeStr.split(':')[0]);
+  if (isNaN(hour)) return timeStr;
+  if (hour >= 22 || hour < 5) return 'Late night 🌙';
+  if (hour >= 5 && hour < 8) return 'Early morning 🌅';
+  if (hour >= 8 && hour < 12) return 'Morning ☀️';
+  if (hour >= 12 && hour < 17) return 'Afternoon 🌤️';
+  if (hour >= 17 && hour < 22) return 'Evening 🌅';
+  return timeStr;
+};
 
 const ConversationScreen: React.FC = () => {
-  const navigation = useNavigation();
+  const navigation = useNavigation<any>();
   const route = useRoute();
   const insets = useSafeAreaInsets();
   const { name, avatar, online, prefillMessage } = route.params as RouteParams;
@@ -176,7 +122,8 @@ const ConversationScreen: React.FC = () => {
   const [showSilenceOptions, setShowSilenceOptions] = useState(false);
   const [silenceLevel, setSilenceLevel] = useState<45 | 90>(45);
   const [showExitDialog, setShowExitDialog] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
+  
+  const [connectionState, setConnectionState] = useState<'connecting' | 'ready' | 'not_connected'>('connecting');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [bothHere, setBothHere] = useState(false);
 
@@ -201,20 +148,30 @@ const ConversationScreen: React.FC = () => {
     return () => clearTimeout(t);
   }, [inputText]);
 
-  // ── CHAT INITIALIZATION ──
+  // ── THE FIX: Check connection state ──
   useEffect(() => {
     let unsub: (() => void) | undefined;
+    
     (async () => {
       const u = auth.currentUser;
-      if (!u) { 
-        setTimeout(() => setAuthReady(true), 500); 
-        return; 
-      }
-      setAuthReady(true);
+      if (!u) { setConnectionState('connecting'); return; }
       
-      const { chatId: targetUid } = route.params as RouteParams;
+      const targetUid = (route.params as RouteParams).chatId;
       
       try {
+        // 1. Check if we are connected
+        const myDoc = await getDoc(doc(db, 'users', u.uid));
+        if (myDoc.exists()) {
+          const myConnections = myDoc.data().connections || [];
+          
+          if (!myConnections.includes(targetUid)) {
+            // We are NOT connected. Stop here.
+            setConnectionState('not_connected');
+            return;
+          }
+        }
+
+        // 2. If we ARE connected, connect to the chat
         const actualChatId = await getOrCreateChat(targetUid);
         setChatId(actualChatId);
         analytics.chatStarted(targetUid);
@@ -227,8 +184,11 @@ const ConversationScreen: React.FC = () => {
             status: 'opened', isNew: true, clientSendTime: m.clientSendTime,
           })));
         });
+        
+        setConnectionState('ready');
       } catch (e) {
         console.error('Error setting up chat:', e);
+        setConnectionState('ready'); // Fallback so it doesn't hang forever
       }
     });
     
@@ -425,17 +385,47 @@ const ConversationScreen: React.FC = () => {
     );
   };
 
+  // ── RENDER: NOT CONNECTED ──
+  if (connectionState === 'not_connected') {
+    return (
+      <SafeAreaView style={[st.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <TouchableOpacity style={{ position: 'absolute', top: 16, left: 16 }} onPress={() => navigation.goBack()}>
+          <Ionicons name="arrow-back" size={24} color={Colors.text.primary} />
+        </TouchableOpacity>
+        <Ionicons name="flash-outline" size={64} color={Colors.text.tertiary} />
+        <Text style={{ color: Colors.text.primary, fontSize: 20, fontWeight: '700', marginTop: 16 }}>Vibe not accepted</Text>
+        <Text style={{ color: Colors.text.secondary, fontSize: 14, textAlign: 'center', marginTop: 8, paddingHorizontal: 32 }}>
+          You need to send a vibe and have {name} accept it before you can chat.
+        </Text>
+        <TouchableOpacity style={{ backgroundColor: Colors.primary, paddingHorizontal: 24, paddingVertical: 12, borderRadius: 24, marginTop: 24 }} onPress={() => navigation.goBack()}>
+          <Text style={{ color: '#FFF', fontWeight: '600' }}>Go Back</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+
+  // ── RENDER: CONNECTING ──
+  if (connectionState === 'connecting') {
+    return (
+      <SafeAreaView style={[st.container, { justifyContent: 'center', alignItems: 'center' }]}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={{ color: Colors.text.secondary, marginTop: 16 }}>Connecting...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  // ── RENDER: READY ──
   return (
     <KeyboardAvoidingView style={st.keyboardAvoid} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}>
       <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
         <SafeAreaView style={st.container}>
           <StatusBar barStyle="light-content" backgroundColor={Colors.background} />
           <View style={st.header}>
-            <TouchableOpacity style={st.backButton} onPress={() => setShowExitDialog(true)}><Ionicons name="arrow-back" size={24} color={Colors.text.primary} /></TouchableOpacity>
+            <TouchableOpacity style={st.backButton} onPress={() => navigation.goBack()}><Ionicons name="arrow-back" size={24} color={Colors.text.primary} /></TouchableOpacity>
             <TouchableOpacity style={st.profileButton}><View style={st.avatarContainer}><Image source={{ uri: avatar }} style={st.avatar} />{online && <View style={st.onlineDot} />}</View></TouchableOpacity>
             <View style={st.headerInfo}><Text style={st.name}>{name}</Text><Text style={st.status}>{online ? 'Online' : 'Offline'}</Text></View>
-            <TouchableOpacity style={st.headerAction} onPress={() => navigation.navigate('Call', { callType: 'voice', partnerName: name, partnerAvatar: avatar })}><Ionicons name="call-outline" size={22} color={Colors.text.primary} /></TouchableOpacity>
-            <TouchableOpacity style={st.headerAction} onPress={() => navigation.navigate('Call', { callType: 'video', partnerName: name, partnerAvatar: avatar })}><Ionicons name="videocam-outline" size={22} color={Colors.text.primary} /></TouchableOpacity>
+            <TouchableOpacity style={st.headerAction} onPress={() => Alert.alert('Coming Soon', 'Voice calls will be available soon!')}><Ionicons name="call-outline" size={22} color={Colors.text.primary} /></TouchableOpacity>
+            <TouchableOpacity style={st.headerAction} onPress={() => Alert.alert('Coming Soon', 'Video calls will be available soon!')}><Ionicons name="videocam-outline" size={22} color={Colors.text.primary} /></TouchableOpacity>
           </View>
 
           {socialSignal && <View style={st.socialSignal}><Text style={st.socialSignalText}>{socialSignal}</Text></View>}
@@ -445,7 +435,7 @@ const ConversationScreen: React.FC = () => {
               <Text style={st.silenceText}>{silenceLevel === 45 ? 'No rush — people reply in their own time.' : 'Want to hang here a bit, or meet someone new?'}</Text>
               <View style={st.silenceActions}>
                 <TouchableOpacity style={st.silenceButton} onPress={() => { setShowSilenceOptions(false); setSilenceTimer(0); setSilenceLevel(45); analytics.silenceRescueDismissed(); }}><Text style={st.silenceButtonText}>{silenceLevel === 45 ? 'No rush' : 'Wait a bit more'}</Text></TouchableOpacity>
-                <TouchableOpacity style={st.silenceButtonOutline} onPress={() => { analytics.silenceRescueExit(); navigation.navigate('LiveMatch'); }}><Text style={st.silenceButtonOutlineText}>Meet someone else</Text></TouchableOpacity>
+                <TouchableOpacity style={st.silenceButtonOutline} onPress={() => { analytics.silenceRescueExit(); navigation.navigate('MainTabs', { screen: 'Discover' }); }}><Text style={st.silenceButtonOutlineText}>Meet someone else</Text></TouchableOpacity>
               </View>
             </View>
           )}
@@ -467,8 +457,6 @@ const ConversationScreen: React.FC = () => {
             </View>
           )}
 
-          <ExitDialog visible={showExitDialog} onClose={() => setShowExitDialog(false)} onKeepTalking={() => setShowExitDialog(false)} onMeetSomeone={() => { setShowExitDialog(false); navigation.navigate('LiveMatch'); }} onGoHome={() => { setShowExitDialog(false); navigation.navigate('MainTabs', { screen: 'Home' }); }} partnerName={name} />
-
           {replyTo && (
             <View style={st.replyPreview}>
               <View style={st.replyLine} />
@@ -477,32 +465,27 @@ const ConversationScreen: React.FC = () => {
             </View>
           )}
 
-          {!authReady ? (
-            <View style={st.authGate}><ActivityIndicator size="small" color={Colors.primary} /><Text style={st.authGateText}>Connecting...</Text></View>
-          ) : (
-            <>
-              {showQuickReplies && inputText === '' && conversationPhase !== 'vulnerable' && (
-                <QuickReplyChips suggestions={getPhaseChips()} onSelect={(r) => { setInputText(r); setShowQuickReplies(false); }} />
-              )}
-              <View style={[st.inputContainer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-                <TouchableOpacity style={st.attachButton} onPress={() => setShowMediaOptions(true)}>
-                  <Ionicons name="add-circle-outline" size={28} color={Colors.text.secondary} />
-                </TouchableOpacity>
-                <View style={st.inputWrapper}>
-                  <TextInput style={st.input} value={inputText} onChangeText={setInputText} placeholder="Message..." placeholderTextColor={Colors.text.tertiary} multiline />
-                </View>
-                {inputText.trim() ? (
-                  <TouchableOpacity style={st.sendButton} onPress={handleSendText}>
-                    <Animated.View style={{ transform: [{ scale: sendRipple.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.2, 1] }) }] }}>
-                      <Ionicons name="send" size={22} color={Colors.primary} />
-                    </Animated.View>
-                  </TouchableOpacity>
-                ) : (
-                  <VoiceRecorder onSend={() => {}} onCancel={() => {}} />
-                )}
-              </View>
-            </>
+          {showQuickReplies && inputText === '' && conversationPhase !== 'vulnerable' && (
+            <QuickReplyChips suggestions={getPhaseChips()} onSelect={(r) => { setInputText(r); setShowQuickReplies(false); }} />
           )}
+          
+          <View style={[st.inputContainer, { paddingBottom: Math.max(insets.bottom, 8) }]}>
+            <TouchableOpacity style={st.attachButton} onPress={() => setShowMediaOptions(true)}>
+              <Ionicons name="add-circle-outline" size={28} color={Colors.text.secondary} />
+            </TouchableOpacity>
+            <View style={st.inputWrapper}>
+              <TextInput style={st.input} value={inputText} onChangeText={setInputText} placeholder="Message..." placeholderTextColor={Colors.text.tertiary} multiline />
+            </View>
+            {inputText.trim() ? (
+              <TouchableOpacity style={st.sendButton} onPress={handleSendText}>
+                <Animated.View style={{ transform: [{ scale: sendRipple.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 1.2, 1] }) }] }}>
+                  <Ionicons name="send" size={22} color={Colors.primary} />
+                </Animated.View>
+              </TouchableOpacity>
+            ) : (
+              <VoiceRecorder onSend={() => {}} onCancel={() => {}} />
+            )}
+          </View>
 
           <Modal visible={showImagePreview} transparent animationType="fade">
             <View style={st.imagePreviewOverlay}>

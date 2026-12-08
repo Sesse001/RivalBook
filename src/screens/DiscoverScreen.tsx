@@ -5,7 +5,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { Colors } from '../theme/colors';
 import { db, auth } from '../firebase/config';
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, getDocs, query, doc, getDoc, updateDoc, arrayUnion } from 'firebase/firestore'; // Added updateDoc & arrayUnion
+import Toast, { ToastType } from '../components/Toast';
 
 export default function DiscoverScreen() {
   const navigation = useNavigation<any>();
@@ -13,22 +14,41 @@ export default function DiscoverScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sentVibes, setSentVibes] = useState<string[]>([]);
+
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<ToastType>('info');
+
+  const showToast = (message: string, type: ToastType = 'info') => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  };
 
   const loadUsers = async () => {
     setLoading(true);
     try {
+      const myUid = auth.currentUser?.uid;
+      
+      const myDoc = await getDoc(doc(db, 'users', myUid!));
+      const mySentVibes = myDoc.exists() ? (myDoc.data().sentVibes || []) : [];
+      const myConnections = myDoc.exists() ? (myDoc.data().connections || []) : [];
+      setSentVibes([...mySentVibes, ...myConnections]);
+
       const q = query(collection(db, 'users'));
       const snap = await getDocs(q);
       
       const realUsers = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
-        .filter((u: any) => u.id !== auth.currentUser?.uid); // Don't show yourself
+        .filter((u: any) => u.id !== myUid && u.displayName);
         
       setUsers(realUsers);
     } catch (e) {
       console.log('Error loading users:', e);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
@@ -39,7 +59,6 @@ export default function DiscoverScreen() {
   const handleRefresh = useCallback(() => { 
     setRefreshing(true); 
     loadUsers();
-    setTimeout(() => setRefreshing(false), 1000); 
   }, []);
 
   const q = search.toLowerCase().trim();
@@ -49,6 +68,37 @@ export default function DiscoverScreen() {
 
   const handleUserPress = (userId: string) => {
     navigation.navigate('UserProfile', { userId });
+  };
+
+  const handleQuickVibe = async (targetUserId: string, name: string) => {
+    if (sentVibes.includes(targetUserId)) return;
+    
+    // Optimistic UI update
+    setSentVibes(prev => [...prev, targetUserId]); 
+    
+    const currentUser = auth.currentUser;
+    if (!currentUser) return;
+
+    try {
+      // 1. Add my UID to their pendingVibes
+      const targetRef = doc(db, 'users', targetUserId);
+      await updateDoc(targetRef, {
+        pendingVibes: arrayUnion(currentUser.uid)
+      });
+
+      // 2. Add their UID to my sentVibes
+      const myRef = doc(db, 'users', currentUser.uid);
+      await updateDoc(myRef, {
+        sentVibes: arrayUnion(targetUserId)
+      });
+
+      showToast(`Vibe sent to ${name}!`, 'success');
+    } catch (error: any) {
+      console.log('VIBE ERROR:', error);
+      // If it fails, revert the UI
+      setSentVibes(prev => prev.filter(id => id !== targetUserId));
+      showToast(`Error: ${error.message || 'Could not send vibe'}`, 'error');
+    }
   };
 
   const renderHeader = () => (
@@ -83,19 +133,36 @@ export default function DiscoverScreen() {
     </View>
   );
 
-  const renderUser = ({ item }: { item: any }) => (
-    <TouchableOpacity style={styles.userRow} onPress={() => handleUserPress(item.id)} activeOpacity={0.7}>
-      <Image source={{ uri: item.photoURL || 'https://i.pravatar.cc/150?img=1' }} style={styles.avatar} />
-      <View style={styles.userInfo}>
-        <Text style={styles.userName}>{item.displayName || 'User'}</Text>
-        <Text style={styles.userBio} numberOfLines={1}>{item.bio || 'Just joined RivalBook'}</Text>
-      </View>
-      <Ionicons name="chatbubble-outline" size={20} color={Colors.primary} />
-    </TouchableOpacity>
-  );
+  const renderUser = ({ item }: { item: any }) => {
+    const hasVibed = sentVibes.includes(item.id);
+
+    return (
+      <TouchableOpacity style={styles.userRow} onPress={() => handleUserPress(item.id)} activeOpacity={0.7}>
+        <Image source={{ uri: item.photoURL || 'https://i.pravatar.cc/150?img=1' }} style={styles.avatar} />
+        <View style={styles.userInfo}>
+          <Text style={styles.userName}>{item.displayName || 'User'}</Text>
+          <Text style={styles.userBio} numberOfLines={1}>{item.bio || 'Just joined RivalBook'}</Text>
+        </View>
+        
+        <TouchableOpacity 
+          style={[styles.vibeBtn, hasVibed && styles.vibeBtnDone]} 
+          onPress={() => handleQuickVibe(item.id, item.displayName)}
+          disabled={hasVibed}
+        >
+          <Ionicons 
+            name={hasVibed ? "checkmark" : "flash-outline"} 
+            size={20} 
+            color={hasVibed ? Colors.text.tertiary : Colors.primary} 
+          />
+        </TouchableOpacity>
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+      <Toast visible={toastVisible} message={toastMessage} type={toastType} onHide={() => setToastVisible(false)} />
+
       <FlatList
         data={filteredUsers}
         renderItem={renderUser}
@@ -138,7 +205,9 @@ const styles = StyleSheet.create({
   userInfo: { flex: 1 },
   userName: { color: Colors.text.primary, fontSize: 16, fontWeight: '600', marginBottom: 2 },
   userBio: { color: Colors.text.quaternary, fontSize: 13 },
+  vibeBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.primary + '15', justifyContent: 'center', alignItems: 'center' },
+  vibeBtnDone: { backgroundColor: Colors.card },
   emptyContainer: { alignItems: 'center', paddingTop: 80, paddingHorizontal: 40 },
-  emptyTitle: { color: Colors.text.primary, fontSize: 18, fontWeight: '700', marginTop: 16, marginBottom: 8 },
+  emptyTitle: { color: Colors.text.primary, fontSize: 18, fontWeight: '700', marginTop: 16, marginBottom: 8, textAlign: 'center' },
   emptySubtitle: { color: Colors.text.secondary, fontSize: 14, textAlign: 'center', lineHeight: 20 },
 });

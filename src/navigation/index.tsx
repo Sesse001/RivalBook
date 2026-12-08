@@ -14,6 +14,9 @@ import SignUpScreen from '../screens/SignUpScreen';
 import LoginScreen from '../screens/LoginScreen';
 import ProfileSetupScreen from '../screens/ProfileSetupScreen';
 import CommentsScreen from '../screens/CommentsScreen';
+import ChatListScreen from '../screens/ChatListScreen';
+import SettingsScreen from '../screens/SettingsScreen';
+import FriendRequestsScreen from '../screens/FriendRequestsScreen';
 
 // --- HIDDEN SCREENS (For Future Updates) ---
 // import HomeScreen from '../screens/HomeScreen';
@@ -39,6 +42,8 @@ export type RootStackParamList = {
   Conversation: { chatId: string; name: string; avatar: string; online: boolean; prefillMessage?: string };
   UserProfile: { userId: string };
   Comments: { postId: string; postUser: string; postContent: string };
+  Settings: undefined;
+  FriendRequests: undefined;
   // Notifications: undefined;
   // LiveMatch: undefined;
   // StoryViewer: { stories: Array<{ id: string; name: string; avatar: string; imageUrl: string; duration?: number }>; initialIndex: number };
@@ -61,6 +66,7 @@ function TabNavigator() {
         tabBarIcon: ({ focused, color, size }) => {
           let iconName = 'compass';
           if (route.name === 'Feed') iconName = focused ? 'compass' : 'compass-outline';
+          else if (route.name === 'Chats') iconName = focused ? 'chatbubble' : 'chatbubble-outline';
           else if (route.name === 'Discover') iconName = focused ? 'sparkles' : 'sparkles-outline';
           else if (route.name === 'Profile') iconName = focused ? 'person' : 'person-outline';
           return <Ionicons name={iconName as any} size={size} color={color} />;
@@ -72,6 +78,7 @@ function TabNavigator() {
       })}
     >
       <Tab.Screen name="Feed" component={FeedScreen} options={{ tabBarLabel: 'Vibe' }} />
+      <Tab.Screen name="Chats" component={ChatListScreen} options={{ tabBarLabel: 'Chats' }} />
       <Tab.Screen name="Discover" component={DiscoverScreen} options={{ tabBarLabel: 'Discover' }} />
       <Tab.Screen name="Profile" component={ProfileScreen} options={{ tabBarLabel: 'Profile' }} />
     </Tab.Navigator>
@@ -98,6 +105,8 @@ export default function AppNavigator({ user }: { user: any }) {
       <Stack.Screen name="Conversation" component={ConversationScreen} options={{ animationDuration: 200, contentStyle: { backgroundColor: Colors.background } }} />
       <Stack.Screen name="UserProfile" component={ProfileScreen} options={{ animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right', animationDuration: 200, contentStyle: { backgroundColor: Colors.background } }} />
       <Stack.Screen name="Comments" component={CommentsScreen} options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="Settings" component={SettingsScreen} />
+      <Stack.Screen name="FriendRequests" component={FriendRequestsScreen} />
 
       {/* HIDDEN SCREENS - Uncomment when ready to build these features */}
       {/* <Stack.Screen name="Notifications" component={NotificationsScreen} /> */}

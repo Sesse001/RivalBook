@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, TextInput, Alert, Platform, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, SafeAreaView, TouchableOpacity, TextInput, Platform, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { Colors } from '../theme/colors';
 import { loginWithEmail, resetPassword } from '../services/authService';
+import Toast, { ToastType } from '../components/Toast';
 
 export default function LoginScreen() {
   const navigation = useNavigation<any>();
@@ -12,9 +13,20 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  // Toast State
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<ToastType>('info');
+
+  const showToast = (message: string, type: ToastType = 'info') => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  };
+
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      Alert.alert('Missing fields', 'Please enter your email and password.');
+      showToast('Please enter your email and password.', 'error');
       return;
     }
 
@@ -32,13 +44,13 @@ export default function LoginScreen() {
     } catch (error: any) {
       console.log('LOGIN ERROR:', error.code, error.message);
       if (error.code === 'auth/invalid-credential' || error.code === 'auth/wrong-password') {
-        Alert.alert('Login Failed', 'Incorrect email or password.');
+        showToast('Incorrect email or password.', 'error');
       } else if (error.code === 'auth/invalid-email') {
-        Alert.alert('Invalid Email', 'Please enter a valid email address.');
+        showToast('Please enter a valid email address.', 'error');
       } else if (error.code === 'auth/user-not-found') {
-        Alert.alert('No Account Found', 'No account exists with this email. Please sign up first.');
+        showToast('No account exists with this email.', 'error');
       } else {
-        Alert.alert('Login Failed', error.message || 'Please try again.');
+        showToast(error.message || 'Login failed. Please try again.', 'error');
       }
     } finally {
       setLoading(false);
@@ -47,7 +59,7 @@ export default function LoginScreen() {
 
   const handleForgotPassword = async () => {
     if (!email.trim()) {
-      Alert.alert('Enter Email', 'Please type your email address in the email field above, then tap "Forgot password?" again.');
+      showToast('Type your email above, then tap again.', 'info');
       return;
     }
 
@@ -56,14 +68,22 @@ export default function LoginScreen() {
     setLoading(false);
 
     if (res.ok) {
-      Alert.alert('Reset Link Sent 📧', `Check your inbox at ${email.trim()} for a link to reset your password.`);
+      showToast(`Reset link sent to ${email.trim()}`, 'success');
     } else {
-      Alert.alert('Error', res.error || 'Could not send reset email. Please check the email address.');
+      showToast(res.error || 'Could not send reset email.', 'error');
     }
   };
 
   return (
     <SafeAreaView style={styles.container}>
+      {/* TOAST NOTIFICATION */}
+      <Toast 
+        visible={toastVisible} 
+        message={toastMessage} 
+        type={toastType} 
+        onHide={() => setToastVisible(false)} 
+      />
+
       <TouchableOpacity style={styles.backBtn} onPress={() => navigation.navigate('SignUp')}>
         <Ionicons name="arrow-back" size={24} color={Colors.text.primary} />
       </TouchableOpacity>

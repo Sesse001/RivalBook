@@ -1,31 +1,9 @@
 import { db, auth } from '../firebase/config';
-import { doc, setDoc, getDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 
-export const saveUserProfile = async (data: {
-  displayName: string;
-  username: string;
-  photoURL: string;
-  interests: string[];
-  rightNow: string;
-}) => {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Not authenticated');
-
-  const userRef = doc(db, 'users', user.uid);
-  await setDoc(userRef, {
-    uid: user.uid,
-    email: user.email || '',
-    displayName: data.displayName,
-    username: data.username.trim().toLowerCase(),
-    photoURL: data.photoURL,
-    interests: data.interests,
-    rightNow: data.rightNow,
-    bio: '',
-    mood: 'calm',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-    hasCompletedProfile: true,
-  }, { merge: true });
+export const updateUserProfile = async (uid: string, data: any) => {
+  const userRef = doc(db, 'users', uid);
+  await setDoc(userRef, { ...data, updatedAt: serverTimestamp() }, { merge: true });
 };
 
 export const getUserProfile = async (uid: string) => {
@@ -34,17 +12,43 @@ export const getUserProfile = async (uid: string) => {
   return snap.exists() ? snap.data() : null;
 };
 
-export const updateUserProfile = async (uid: string, data: {
-  displayName?: string;
-  bio?: string;
-  photoURL?: string;
-  interests?: string[];
-  rightNow?: string;
-  location?: string;
-}) => {
-  const userRef = doc(db, 'users', uid);
-  await setDoc(userRef, {
-    ...data,
-    updatedAt: serverTimestamp(),
-  }, { merge: true });
+// ── RIVALBOOK CONNECTION SYSTEM ──
+
+export const sendVibeRequest = async (targetUserId: string) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+
+  const targetRef = doc(db, 'users', targetUserId);
+  await updateDoc(targetRef, { pendingVibes: arrayUnion(currentUser.uid) });
+
+  const myRef = doc(db, 'users', currentUser.uid);
+  await updateDoc(myRef, { sentVibes: arrayUnion(targetUserId) });
+};
+
+export const cancelVibeRequest = async (targetUserId: string) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+
+  const targetRef = doc(db, 'users', targetUserId);
+  await updateDoc(targetRef, { pendingVibes: arrayRemove(currentUser.uid) });
+
+  const myRef = doc(db, 'users', currentUser.uid);
+  await updateDoc(myRef, { sentVibes: arrayRemove(targetUserId) });
+};
+
+export const acceptVibeRequest = async (requesterId: string) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) return;
+
+  const myRef = doc(db, 'users', currentUser.uid);
+  await updateDoc(myRef, {
+    pendingVibes: arrayRemove(requesterId),
+    connections: arrayUnion(requesterId)
+  });
+
+  const requesterRef = doc(db, 'users', requesterId);
+  await updateDoc(requesterRef, {
+    sentVibes: arrayRemove(currentUser.uid),
+    connections: arrayUnion(currentUser.uid)
+  });
 };

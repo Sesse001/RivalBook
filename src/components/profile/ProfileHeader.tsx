@@ -35,7 +35,7 @@ const ProfileHeader: React.FC<ProfileHeaderProps> = ({
           </View>
           <View style={styles.statItem}>
             <Text style={styles.statValue}>{formatStat(stats.friends)}</Text>
-            <Text style={styles.statLabel}>Friends</Text>
+            <Text style={styles.statLabel}>Connections</Text>
           </View>
           <View style={styles.statItem}>
             <Text style={styles.statValue}>{formatStat(stats.boosts)}</Text>
@@ -45,21 +45,29 @@ const ProfileHeader: React.FC<ProfileHeaderProps> = ({
       </View>
 
       <View style={styles.infoContainer}>
-        <Text style={styles.username}>{username}</Text>
+        <View style={styles.nameRow}>
+          <Text style={styles.username}>{username}</Text>
+          {/* Share button is now here, next to the username */}
+          {onShareProfile && (
+            <TouchableOpacity onPress={onShareProfile} style={styles.shareIcon}>
+              <Ionicons name="share-social-outline" size={20} color={Colors.primary} />
+            </TouchableOpacity>
+          )}
+        </View>
         <Text style={styles.bio}>{bio}</Text>
         {rightNow ? (
           <Text style={styles.rightNow}>Right now: {rightNow}</Text>
         ) : null}
       </View>
 
-      <View style={styles.actionButtons}>
-        <TouchableOpacity style={styles.editButton} onPress={onEditProfile} activeOpacity={0.8}>
-          <Text style={styles.editButtonText}>Edit Profile</Text>
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.shareButton} onPress={onShareProfile} activeOpacity={0.8}>
-          <Ionicons name="share-social-outline" size={20} color={Colors.text.primary} />
-        </TouchableOpacity>
-      </View>
+      {/* ONLY show the edit button if we passed onEditProfile */}
+      {onEditProfile && (
+        <View style={styles.actionButtons}>
+          <TouchableOpacity style={styles.editButton} onPress={onEditProfile} activeOpacity={0.8}>
+            <Text style={styles.editButtonText}>Edit Profile</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 };
@@ -70,7 +78,7 @@ const styles = StyleSheet.create({
   container: {
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 16,  // 🔧 Reduced from 48 — removes the empty gap
+    paddingBottom: 16,
     borderBottomWidth: 0.5,
     borderBottomColor: Colors.border,
   },
@@ -86,11 +94,12 @@ const styles = StyleSheet.create({
   statValue: { color: Colors.text.primary, fontSize: 20, fontWeight: '700' },
   statLabel: { color: Colors.text.tertiary, fontSize: 13, marginTop: 4 },
   infoContainer: { marginBottom: 16 },
-  username: { color: Colors.text.primary, fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  nameRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  username: { color: Colors.text.primary, fontSize: 16, fontWeight: '700' },
+  shareIcon: { padding: 4 },
   bio: { color: Colors.text.secondary, fontSize: 14, lineHeight: 20 },
   rightNow: { color: Colors.primary, fontSize: 13, fontStyle: 'italic', marginTop: 8 },
-  actionButtons: { flexDirection: 'row', gap: 12, paddingBottom: 20 },
+  actionButtons: { flexDirection: 'row', gap: 12, paddingBottom: 8 },
   editButton: { flex: 1, backgroundColor: Colors.card, borderRadius: 12, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: Colors.border },
   editButtonText: { color: Colors.text.primary, fontSize: 14, fontWeight: '600' },
-  shareButton: { width: 44, height: 44, backgroundColor: Colors.card, borderRadius: 12, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: Colors.border },
 });

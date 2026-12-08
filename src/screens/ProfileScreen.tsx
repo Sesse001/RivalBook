@@ -1,17 +1,18 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, Animated, Alert, Image, Modal, TextInput, Pressable, ScrollView, Platform, Dimensions, ActivityIndicator } from 'react-native';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, Animated, Alert, Image, Modal, TextInput, Pressable, ScrollView, Platform, Dimensions, ActivityIndicator, Share } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRoute, useNavigation } from '@react-navigation/native';
+import { useRoute, useNavigation, useFocusEffect } from '@react-navigation/native';
 import * as ImagePicker from 'expo-image-picker';
 import { Colors } from '../theme/colors';
 import { logout } from '../services/authService';
 import { auth, db } from '../firebase/config';
 import { doc, setDoc, getDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
-import { updateUserProfile } from '../services/userService';
+import { updateUserProfile, sendVibeRequest, cancelVibeRequest, acceptVibeRequest } from '../services/userService';
 import { deleteAccount } from '../services/accountService';
 import ProfileHeader from '../components/profile/ProfileHeader';
 import ProfileTabs from '../components/profile/ProfileTabs';
+import Toast, { ToastType } from '../components/Toast';
 
 const { width, height } = Dimensions.get('window');
 const sh = height;
@@ -26,8 +27,10 @@ export default function ProfileScreen() {
   const [activeTab, setActiveTab] = useState<'posts' | 'media' | 'saved'>('posts');
   const fadeAnim = useRef(new Animated.Value(0)).current;
   
-  const [friendRequestSent, setFriendRequestSent] = useState(false);
-  const [isFriend, setIsFriend] = useState(false);
+  // Connection States
+  const [connectionStatus, setConnectionStatus] = useState<'none' | 'sent' | 'received' | 'connected'>('none');
+  const [checkingConnection, setCheckingConnection] = useState(true);
+  
   const [fullscreenImage, setFullscreenImage] = useState<string | null>(null);
   const [showEditProfile, setShowEditProfile] = useState(false);
   
@@ -53,18 +56,34 @@ export default function ProfileScreen() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const [toastVisible, setToastVisible] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [toastType, setToastType] = useState<ToastType>('info');
+
+  const showToast = (message: string, type: ToastType = 'info') => {
+    setToastMessage(message);
+    setToastType(type);
+    setToastVisible(true);
+  };
+
   const userId = route.params?.userId || auth.currentUser?.uid;
   const isOwnProfile = userId === auth.currentUser?.uid;
 
-  useEffect(() => {
-    Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
-    loadProfile();
-  }, [userId]);
+  // Use Focus Effect to refresh the profile every time we open it
+  useFocusEffect(
+    useCallback(() => {
+      Animated.timing(fadeAnim, { toValue: 1, duration: 400, useNativeDriver: true }).start();
+      loadProfile();
+    }, [userId])
+  );
 
   const loadProfile = async () => {
     setLoading(true);
+    setCheckingConnection(true);
     try {
+      // 1. Load Target Profile
       const userDoc = await getDoc(doc(db, 'users', userId));
+      
       if (userDoc.exists()) {
         const data = userDoc.data();
         setProfileData({
@@ -75,26 +94,61 @@ export default function ProfileScreen() {
           rightNow: data.rightNow || '',
           location: data.location || '',
           interests: data.interests || [],
-          stats: { friends: 0, boosts: 0, conversations: 0, communities: 0 },
+          stats: { friends: data.connections?.length || 0, boosts: 0, conversations: 0, communities: 0 },
         });
       } else {
+        // 🚨 SELF-HEALING: Document doesn't exist. Create a blank one.
+        console.log('SELF-HEALING: Creating missing profile for', userId);
+        
+        const newProfile = {
+          uid: userId,
+          displayName: 'User',
+          email: auth.currentUser?.email || '',
+          photoURL: '',
+          bio: 'No bio yet.',
+          rightNow: '',
+          location: '',
+          interests: [],
+          connections: [],
+          sentVibes: [],
+          pendingVibes: [],
+          createdAt: serverTimestamp(),
+        };
+        
+        await setDoc(doc(db, 'users', userId), newProfile);
+        
         setProfileData({
-          name: 'New User', username: '@newuser', avatar: 'https://i.pravatar.cc/300?img=1',
-          bio: 'Just joined!', rightNow: '', location: '', interests: [],
+          name: 'User',
+          username: '@user',
+          avatar: 'https://i.pravatar.cc/300?img=1',
+          bio: 'No bio yet.',
+          rightNow: '',
+          location: '',
+          interests: [],
           stats: { friends: 0, boosts: 0, conversations: 0, communities: 0 },
         });
       }
 
+      // 2. Load Connection Status (if not own profile)
+      if (!isOwnProfile && auth.currentUser) {
+        const myDoc = await getDoc(doc(db, 'users', auth.currentUser.uid));
+        if (myDoc.exists()) {
+          const myData = myDoc.data();
+          if (myData.connections?.includes(userId)) setConnectionStatus('connected');
+          else if (myData.sentVibes?.includes(userId)) setConnectionStatus('sent');
+          else if (myData.pendingVibes?.includes(userId)) setConnectionStatus('received');
+          else setConnectionStatus('none');
+        }
+      }
+
+      // 3. Load User Posts
       const postsQuery = query(collection(db, 'posts'), where('userId', '==', userId));
       const postsSnap = await getDocs(postsQuery);
       const postsData = postsSnap.docs.map(d => {
         const p = d.data();
         return {
-          id: d.id,
-          content: p.content,
-          image: p.imageUrl,
-          likes: p.likes || 0,
-          comments: p.commentCount || 0,
+          id: d.id, content: p.content, image: p.imageUrl,
+          likes: p.likes || 0, comments: p.commentCount || 0,
           time: p.createdAt ? 'Just now' : 'Recently',
         };
       }).sort((a, b) => b.time.localeCompare(a.time));
@@ -104,14 +158,38 @@ export default function ProfileScreen() {
       console.log('ERROR LOADING PROFILE:', e);
     } finally {
       setLoading(false);
+      setCheckingConnection(false);
     }
   };
 
-  const handlePrimaryAction = () => {
+  const handleConnectionAction = async () => {
     if (isOwnProfile) return;
-    if (isFriend) { navigation.navigate('Conversation', { chatId: userId, name: profileData.name, avatar: profileData.avatar, online: true }); }
-    else if (friendRequestSent) { Alert.alert('⏳ Request Sent', `Your friend request to ${profileData.name} is waiting.`); }
-    else { setFriendRequestSent(true); Alert.alert('✨ Friend Request Sent!', `${profileData.name} will be notified.`); }
+    
+    if (connectionStatus === 'none') {
+      setConnectionStatus('sent');
+      showToast('Vibe request sent!', 'success');
+      await sendVibeRequest(userId);
+    } else if (connectionStatus === 'sent') {
+      setConnectionStatus('none');
+      showToast('Vibe request cancelled', 'info');
+      await cancelVibeRequest(userId);
+    } else if (connectionStatus === 'received') {
+      setConnectionStatus('connected');
+      showToast('You are now connected!', 'success');
+      await acceptVibeRequest(userId);
+    } else if (connectionStatus === 'connected') {
+      navigation.navigate('Conversation', { chatId: userId, name: profileData.name, avatar: profileData.avatar, online: true });
+    }
+  };
+
+  const handleShareProfile = async () => {
+    try {
+      await Share.share({
+        message: `Check out ${profileData.name}'s profile on RivalBook! https://rivalbook.app/u/${userId}`,
+      });
+    } catch (error) {
+      console.log('Error sharing:', error);
+    }
   };
 
   const openEditProfile = () => {
@@ -128,7 +206,7 @@ export default function ProfileScreen() {
 
   const handlePickAvatar = async () => {
     const p = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!p.granted) { Alert.alert('Permission needed'); return; }
+    if (!p.granted) { showToast('Permission needed to access photos', 'error'); return; }
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'] as any, quality: 0.8 });
     if (!r.canceled && r.assets[0]) setEditAvatar(r.assets[0].uri);
   };
@@ -138,13 +216,9 @@ export default function ProfileScreen() {
     const newInterests = editInterests.split(',').map(s => s.trim()).filter(Boolean);
 
     setProfileData((prev: any) => ({
-      ...prev,
-      name: editName.trim() || prev.name,
-      bio: editBio.trim() || prev.bio,
-      rightNow: editRightNow.trim(),
-      location: editLocation.trim() || prev.location,
-      avatar: editAvatar || prev.avatar,
-      interests: newInterests,
+      ...prev, name: editName.trim() || prev.name, bio: editBio.trim() || prev.bio,
+      rightNow: editRightNow.trim(), location: editLocation.trim() || prev.location,
+      avatar: editAvatar || prev.avatar, interests: newInterests,
     }));
 
     try {
@@ -157,9 +231,10 @@ export default function ProfileScreen() {
           rightNow: editRightNow.trim(),
           location: editLocation.trim() || profileData.location,
         });
+        showToast('Profile updated successfully!', 'success');
       }
     } catch (error) {
-      console.log('Firestore sync failed:', error);
+      showToast('Could not update profile.', 'error');
     }
 
     setIsSaving(false);
@@ -185,9 +260,9 @@ export default function ProfileScreen() {
         status: 'pending',
       });
       setShowReportModal(false);
-      Alert.alert('Thank you 🌙', 'Your report helps keep RivalBook safe.');
+      showToast('Report submitted. Thank you.', 'success');
     } catch (error) {
-      Alert.alert('Error', 'Could not submit report.');
+      showToast('Could not submit report.', 'error');
     }
   };
 
@@ -203,9 +278,10 @@ export default function ProfileScreen() {
       const blockRef = doc(db, 'users', auth.currentUser.uid, 'blockedUsers', userId);
       await setDoc(blockRef, { blockedUserId: userId, blockedAt: serverTimestamp() });
       setShowBlockModal(false);
-      Alert.alert('Done 🌙', `${profileData.name} has been blocked.`, [{ text: 'OK', onPress: () => navigation.goBack() }]);
+      showToast(`${profileData.name} has been blocked.`, 'info');
+      setTimeout(() => navigation.goBack(), 1000);
     } catch (error) {
-      Alert.alert('Error', 'Could not block user.');
+      showToast('Could not block user.', 'error');
     } finally {
       setIsBlocking(false);
     }
@@ -225,12 +301,30 @@ export default function ProfileScreen() {
         { text: 'Sign Out', onPress: async () => { await logout(); navigation.getParent()?.reset({ index: 0, routes: [{ name: 'SignUp' }] }); } }
       ]);
     } else {
-      Alert.alert('Error', res.error);
+      showToast(res.error || 'Could not delete account.', 'error');
     }
   };
 
-  const getPrimaryLabel = () => isOwnProfile ? 'Find People' : isFriend ? 'Send Message' : friendRequestSent ? 'Request Sent' : 'Send Friend Request';
-  const getPrimaryIcon = () => isOwnProfile ? 'search' : isFriend ? 'chatbubble' : friendRequestSent ? 'time-outline' : 'person-add';
+  const getConnectionButton = () => {
+    if (isOwnProfile) {
+      return { label: 'Find People', icon: 'search', action: () => navigation.navigate('MainTabs', { screen: 'Discover' }), style: st.primaryAction, textStyle: st.primaryActionText };
+    }
+    if (checkingConnection) {
+      return { label: 'Checking...', icon: 'time-outline', action: () => {}, style: st.secondaryAction, textStyle: st.secondaryActionText };
+    }
+    if (connectionStatus === 'connected') {
+      return { label: 'Message', icon: 'chatbubble', action: handleConnectionAction, style: st.primaryAction, textStyle: st.primaryActionText };
+    }
+    if (connectionStatus === 'sent') {
+      return { label: 'Vibe Sent', icon: 'flash', action: handleConnectionAction, style: st.secondaryAction, textStyle: st.secondaryActionText };
+    }
+    if (connectionStatus === 'received') {
+      return { label: 'Accept Vibe', icon: 'checkmark', action: handleConnectionAction, style: st.primaryAction, textStyle: st.primaryActionText };
+    }
+    return { label: 'Send Vibe', icon: 'flash-outline', action: handleConnectionAction, style: st.primaryAction, textStyle: st.primaryActionText };
+  };
+
+  const connBtn = getConnectionButton();
 
   if (loading) {
     return (
@@ -244,6 +338,8 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={st.safe} edges={['top', 'bottom']}>
+      <Toast visible={toastVisible} message={toastMessage} type={toastType} onHide={() => setToastVisible(false)} />
+
       <Animated.ScrollView style={[st.container, { opacity: fadeAnim }]} showsVerticalScrollIndicator={false}>
         
         <ProfileHeader 
@@ -253,24 +349,20 @@ export default function ProfileScreen() {
           rightNow={profileData.rightNow} 
           stats={{ posts: userPosts.length, friends: profileData.stats.friends, boosts: profileData.stats.boosts }} 
           onEditProfile={isOwnProfile ? openEditProfile : undefined} 
+          onShareProfile={handleShareProfile}
         />
 
         <View style={st.actions}>
           <TouchableOpacity 
-            style={st.primaryAction} 
-            onPress={isOwnProfile ? () => navigation.navigate('MainTabs', { screen: 'Discover' }) : handlePrimaryAction} 
+            style={connBtn.style} 
+            onPress={connBtn.action} 
             activeOpacity={0.8}
+            disabled={checkingConnection}
           >
-            <Ionicons name={getPrimaryIcon()} size={18} color="#FFFFFF" />
-            <Text style={st.primaryActionText}>{getPrimaryLabel()}</Text>
+            <Ionicons name={connBtn.icon as any} size={18} color={connectionStatus === 'sent' ? Colors.text.secondary : '#FFFFFF'} />
+            <Text style={connBtn.textStyle} numberOfLines={1}>{connBtn.label}</Text>
           </TouchableOpacity>
-          
-          {isOwnProfile ? null : (
-            <TouchableOpacity style={st.secondaryAction} onPress={() => navigation.navigate('Conversation', { chatId: userId, name: profileData.name, avatar: profileData.avatar, online: true })} activeOpacity={0.7}>
-              <Ionicons name="chatbubble-outline" size={16} color={Colors.text.secondary} />
-              <Text style={st.secondaryActionText}>Message</Text>
-            </TouchableOpacity>
-          )}
+
           <TouchableOpacity style={st.iconAction} activeOpacity={0.7} onPress={handleMenuPress}>
             <Ionicons name="ellipsis-horizontal" size={20} color={Colors.text.secondary} />
           </TouchableOpacity>
@@ -287,7 +379,7 @@ export default function ProfileScreen() {
         <View style={st.statsRow}>
           <View style={st.stat}><Text style={st.statNumber}>{profileData.stats.conversations || 0}</Text><Text style={st.statLabel}>Conversations</Text></View>
           <View style={st.statDivider} />
-          <View style={st.stat}><Text style={st.statNumber}>{profileData.stats.friends}</Text><Text style={st.statLabel}>Friends</Text></View>
+          <View style={st.stat}><Text style={st.statNumber}>{profileData.stats.friends}</Text><Text style={st.statLabel}>Connections</Text></View>
           <View style={st.statDivider} />
           <View style={st.stat}><Text style={st.statNumber}>{profileData.stats.communities || 0}</Text><Text style={st.statLabel}>Communities</Text></View>
         </View>
@@ -344,7 +436,7 @@ export default function ProfileScreen() {
                 <TouchableOpacity style={st.menuOptionDanger} onPress={async () => {
                   setShowMenu(false);
                   try { await logout(); navigation.getParent()?.reset({ index: 0, routes: [{ name: 'SignUp' }] }); } 
-                  catch (e) { Alert.alert('Error', 'Could not log out.'); }
+                  catch (e) { showToast('Could not log out.', 'error'); }
                 }}>
                   <View style={[st.menuIcon, { backgroundColor: '#FF2D55' + '15' }]}><Ionicons name="log-out-outline" size={22} color="#FF2D55" /></View>
                   <View style={{ flex: 1 }}><Text style={st.menuOptionTitleDanger}>Log Out</Text><Text style={st.menuOptionSubDanger}>Sign out of your account</Text></View>
@@ -448,8 +540,8 @@ const st = StyleSheet.create({
   actions: { flexDirection: 'row', paddingHorizontal: 16, paddingTop: sh * 0.01, paddingBottom: 0, gap: 10, alignItems: 'center' },
   primaryAction: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.primary, paddingVertical: 13, borderRadius: 24, gap: 8, ...Colors.glow.subtle },
   primaryActionText: { color: '#FFFFFF', fontSize: 15, fontWeight: '600' },
-  secondaryAction: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.card, paddingVertical: 13, paddingHorizontal: 18, borderRadius: 24, gap: 6, borderWidth: 0.5, borderColor: Colors.border },
-  secondaryActionText: { color: Colors.text.secondary, fontSize: 13, fontWeight: '500' },
+  secondaryAction: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.card, paddingVertical: 13, borderRadius: 24, gap: 6, borderWidth: 0.5, borderColor: Colors.border },
+  secondaryActionText: { color: Colors.text.secondary, fontSize: 15, fontWeight: '500' },
   iconAction: { width: 46, height: 46, borderRadius: 23, backgroundColor: Colors.card, justifyContent: 'center', alignItems: 'center', borderWidth: 0.5, borderColor: Colors.border },
   statsRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 16, justifyContent: 'space-around', alignItems: 'center' },
   stat: { alignItems: 'center', flex: 1 },
